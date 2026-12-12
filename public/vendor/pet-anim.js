@@ -84,14 +84,23 @@
     function makeSplit(img) {
       var w = img.naturalWidth, h = img.naturalHeight;
       var cut = Math.round(h * 0.42), f = Math.round(h * 0.045);
+      // 头身双不透明重叠带：head 的不透明区下延到 cut+ov，body 的上延到 cut-ov。
+      // 扭头时 head 绕颈部旋转，接缝线在角色轮廓两侧会上下错位 ±(轮廓半宽·sinθ)
+      // （13° 时约 ±26px）；若头/身渐隐带在 cut 处刚好错开，错位就会露出竖向透明缝，
+      // 在垂落的长发/脖子交界处表现为「头发缺口」。这里留 ~2ov 的双不透明带把错位吞掉，
+      // 两份同内容叠加 alpha 仍为 255，既不透背景也不产生半透明横线。
+      var ov = Math.round(f * 1.5);
       function part(head) {
         var c = document.createElement("canvas"); c.width = w; c.height = h;
         var x = c.getContext("2d");
         x.drawImage(img, 0, 0);
         x.globalCompositeOperation = "destination-in";
-        // 头身分离渐变带：head 在 cut→cut+f 渐变透明，body 在 cut-f→cut 渐变不透明，
-        // 两者错开不重叠，source-over 合成后接缝处 alpha 恒为 255，杜绝"透出背景"的半透明横线。
-        var gr = x.createLinearGradient(0, head ? cut : cut - f, 0, head ? cut + f : cut);
+        // head: cut+ov → cut+3f 渐隐；body: cut-3f → cut-ov 渐显。
+        // 中间 cut-ov ~ cut+ov 两片都不透明，旋转错位被完全覆盖。
+        var gr = x.createLinearGradient(0,
+          head ? cut + ov : cut - f * 3,
+          0,
+          head ? cut + f * 3 : cut - ov);
         if (head) { gr.addColorStop(0, "#000"); gr.addColorStop(1, "transparent"); }
         else { gr.addColorStop(0, "transparent"); gr.addColorStop(1, "#000"); }
         x.fillStyle = gr; x.fillRect(0, 0, w, h);
