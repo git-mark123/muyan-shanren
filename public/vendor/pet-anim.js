@@ -38,15 +38,6 @@
     function easeInOut(t) { t = clamp(t, 0, 1); return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
     function smoothstep(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }
     function smoothK(dt, tau) { return 1 - Math.exp(-dt / tau); }
-    // 把任意可迭代输入规范成 Set：避免调用方传 Array 时 buttons.size 为 undefined 导致点击失效
-    function asSet(v) {
-      if (v instanceof Set) return v;
-      var s = new Set();
-      if (v && typeof v[Symbol.iterator] === "function") {
-        try { for (var x of v) s.add(x); } catch (e) { /* 忽略非法输入 */ }
-      }
-      return s;
-    }
     function roundRect(x, y, w, h, r) {
       r = Math.min(r, w / 2, h / 2);
       g.beginPath();
@@ -68,19 +59,9 @@
     var dpr = clamp(+options.pixelRatio || 1, 1, 3);
     var manualRender = !!options.manualRender;
     var stageW = 0, stageH = 0, scale = 1, offX = 0, offY = 0;
-    // 尺寸缓存：clientWidth/clientHeight 会强制 layout flush，改为尺寸变化时才读取。
-    // ResizeObserver 不可用时降级为 window resize 事件；首帧 sizeDirty=true 保证同步拿到布局（抓帧页面亦然）。
-    var sizeDirty = true, sizeObserver = null;
-    function markSizeDirty() { sizeDirty = true; }
-    if (typeof ResizeObserver === "function") {
-      try { sizeObserver = new ResizeObserver(markSizeDirty); sizeObserver.observe(host); } catch (e) { sizeObserver = null; }
-    }
-    if (!sizeObserver) window.addEventListener("resize", markSizeDirty);
     function resize() {
-      if (!sizeDirty && stageW && stageH) return true;
       var w = host.clientWidth || 660, h = host.clientHeight || 480;
-      if (!w || !h) return false;   // 仍为 0 时保持脏，下帧重试
-      sizeDirty = false;
+      if (!w || !h) return false;
       stageW = w; stageH = h;
       var pw = Math.max(8, Math.round(w * dpr)), ph = Math.max(8, Math.round(h * dpr));
       if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
@@ -102,7 +83,6 @@
     };
     function makeSplit(img) {
       var w = img.naturalWidth, h = img.naturalHeight;
-      if (!w || !h) return null;   // 立绘异常(0尺寸)时不建空 canvas，交由上层降级
       var cut = Math.round(h * 0.42), f = Math.round(h * 0.045);
       // 头身双不透明重叠带：head 的不透明区下延到 cut+ov，body 的上延到 cut-ov。
       // 扭头时 head 绕颈部旋转，接缝线在角色轮廓两侧会上下错位 ±(轮廓半宽·sinθ)
@@ -131,10 +111,7 @@
     POSES.forEach(function (name) {
       var im = new Image();
       im.onload = function () {
-        if (dead) return;   // 实例已销毁，忽略在途加载回调
-        var split = makeSplit(im);
-        if (split) { IMG[name] = im; SPLIT[name] = split; loaded++; }
-        else if (options.onError) options.onError("pet-anim: 立绘尺寸异常 " + name);
+        IMG[name] = im; SPLIT[name] = makeSplit(im); loaded++;
         if (options.onDebug) options.onDebug("sprite:" + name);
       };
       im.onerror = function () {
@@ -190,10 +167,9 @@
       return { x: p.x, y: p.y - 5 };
     }
     function applyLayout(id) {
-      // 只接受自有键，避免 id="__proto__"/"constructor" 取到原型对象后 .forEach 崩溃
-      id = Object.prototype.hasOwnProperty.call(DATA.layouts, id) ? id : "65";
+      id = DATA.layouts[id] ? id : "65";
       activeLayout = id;
-      var meta = (DATA.meta && Object.prototype.hasOwnProperty.call(DATA.meta, id) && DATA.meta[id]) || { units: 15, rows: 5 };
+      var meta = (DATA.meta && DATA.meta[id]) || { units: 15, rows: 5 };
       var units = +meta.units || 15, rows = +meta.rows || 5;
       U = (KB.fx1 - KB.fx0) / units; KB_ROWS = rows;
       KBX = KB.fx0; KB_W = KB.fx1 - KB.fx0;
@@ -225,14 +201,6 @@
         k.gradMod.addColorStop(0, "#f2eee3"); k.gradMod.addColorStop(1, "#d9d2c1");
         k.gradHot = g.createLinearGradient(0, k.y, 0, k.y + k.h);
         k.gradHot.addColorStop(0, "#fffbe8"); k.gradHot.addColorStop(1, "#e8c469");
-        // 预存静态几何与字体：键帽顶面/侧壁四边形、圆角、标签字体只随布局变化，
-        // 避免每帧给 ~70 个键各 map 出 2 个对象数组 + 重拼 font 字符串（渲染分配热点）。
-        var d = 3 + 2.2 * k.v;
-        k.topQuad = k.quad.map(function (p) { return { x: p.x, y: p.y }; });
-        k.wallQuad = k.quad.map(function (p) { return { x: p.x, y: p.y + d }; });
-        k.kr = clamp(Math.min(k.w, k.h) * 0.32, 3, 7);
-        k.cx = k.x + k.w / 2; k.cy = k.y + k.h / 2;
-        k.fontLabel = 'bold ' + clamp(k.w * 0.40, 7, 11).toFixed(1) + 'px "Microsoft YaHei",sans-serif';
       });
       hotKeys.length = 0;
       var f = KEYMAP["KeyF"], j = KEYMAP["KeyJ"];
@@ -341,7 +309,6 @@
     function tapSide(side) {
       side = side === "Right" || side === "R" || side === "r" ? "R" : "L";
       var now = nowMs(), h = S.hands[side];
-      wake(now);   // 睡眠时点角色也应唤醒
       var target = { x: FIG_X + 256 * FIG_SCALE + (side === "L" ? -118 : 118),
         y: FIG_Y + 205 * FIG_SCALE };
       h.task = { start: { x: h.cur.x, y: h.cur.y }, target: target, t0: now,
@@ -406,16 +373,10 @@
       S.eyeX += (gx - S.eyeX) * smoothK(dt, 30);
       S.wigX *= Math.exp(-dt / 420); S.wigY *= Math.exp(-dt / 420);
       updateBlink(dt);
-      // 打字/刚打完字时不插闲置动作，避免打断「捧书」姿态（用户要求打字时角色只看书）；
-      // 条件满足才触发，否则把 nextIdle 顺延一小段，防止条件一解除就立刻连插。
       if (!S.act && now > S.nextIdle && !S.sleeping && idleActions) {
-        if (now - lastKeyAt > 2600) {
-          var pool = ["stretch", "yawn", "beard", "book", "divine", "happy", "lookL", "lookR"];
-          triggerAct(pool[Math.floor(rnd() * pool.length)], now);
-          S.nextIdle = now + 4800 + rnd() * 3800;
-        } else {
-          S.nextIdle = now + 900;
-        }
+        var pool = ["stretch", "yawn", "beard", "book", "divine", "happy", "lookL", "lookR"];
+        triggerAct(pool[Math.floor(rnd() * pool.length)], now);
+        S.nextIdle = now + 4800 + rnd() * 3800;
       }
       updateHands(now, dt);
       var breath = 0.5 - 0.5 * Math.cos(PI2 * t / 3.6);
@@ -558,10 +519,10 @@
         var age = now - k.hit, hot = age >= 0 && age < 650;
         var q = hot ? 1 - age / 650 : 0;
         var sink = hot ? 2.4 * (age < 120 ? 1 - age / 120 : 0) : 0;
-        // 复用布局时预存的四边形；仅当按键下沉(sink>0)时才现算带偏移的顶面
-        var top = sink ? k.quad.map(function (p) { return { x: p.x, y: p.y + sink }; }) : k.topQuad;
-        var wall = sink ? top.map(function (p) { return { x: p.x, y: p.y + 3 + 2.2 * k.v }; }) : k.wallQuad;
-        var kr = k.kr;  // 键帽圆角（预存）
+        var d = 3 + 2.2 * k.v;            // 键帽侧壁高度（越靠前越高）
+        var top = k.quad.map(function (p) { return { x: p.x, y: p.y + sink }; });
+        var wall = top.map(function (p) { return { x: p.x, y: p.y + d }; });
+        var kr = clamp(Math.min(k.w, k.h) * 0.32, 3, 7);  // 键帽圆角
 
         // 键帽侧壁（深色，按下时略下沉）
         g.save();
@@ -579,10 +540,11 @@
 
         // 键帽标签（深色文字，白键盘上清晰可读）
         if (showKeyLabels && k.label && !k.accent) {
-          g.font = k.fontLabel;
+          var fs = clamp(k.w * 0.40, 7, 11);
+          g.font = 'bold ' + fs.toFixed(1) + 'px "Microsoft YaHei",sans-serif';
           g.textAlign = "center"; g.textBaseline = "middle";
           g.fillStyle = hot ? "#5a4210" : "#6b665a";
-          g.fillText(k.label, k.cx, k.cy + sink + 1);
+          g.fillText(k.label, k.x + k.w / 2, k.y + k.h / 2 + sink + 1);
         }
       });
 
@@ -748,20 +710,7 @@
       return { x: mt * mt * q.x0 + 2 * mt * t * cx + t * t * q.x1,
                y: mt * mt * q.y0 + 2 * mt * t * cy + t * t * q.y1 };
     }
-    // 环境灵气光点精灵：预渲染一次径向渐变，避免每帧 6 次 shadowBlur 高斯模糊（渲染热点）
-    var qiGlowSprite = null;
-    function makeQiGlowSprite() {
-      var c = document.createElement("canvas"); c.width = c.height = 24;
-      var x = c.getContext("2d");
-      var gr = x.createRadialGradient(12, 12, 0, 12, 12, 12);
-      gr.addColorStop(0, "rgba(255,242,205,1)");
-      gr.addColorStop(0.35, "rgba(240,205,122,.85)");
-      gr.addColorStop(1, "rgba(224,176,74,0)");
-      x.fillStyle = gr; x.fillRect(0, 0, 24, 24);
-      return c;
-    }
     function drawAmbientQi(now) {
-      if (!qiGlowSprite) qiGlowSprite = makeQiGlowSprite();
       for (var s = 0; s < 2; s++) {
         var sx = 470 + (s === 0 ? -6 : 6), sy = 272 + (s === 0 ? 0 : 10);
         for (var k = 0; k < 3; k++) {
@@ -770,10 +719,11 @@
           var py = sy - ph * 52;
           var a = Math.sin(ph * Math.PI) * 0.30;
           if (a <= 0.01) continue;
-          var r = 1.6 + 1.8 * (1 - ph);
           g.save();
           g.globalAlpha = a;
-          g.drawImage(qiGlowSprite, px - r * 2, py - r * 2, r * 4, r * 4);
+          g.fillStyle = "#f0cd7a";
+          g.shadowColor = "rgba(224,176,74,.9)"; g.shadowBlur = 10;
+          g.beginPath(); g.arc(px, py, 1.6 + 1.8 * (1 - ph), 0, PI2); g.fill();
           g.restore();
         }
       }
@@ -871,40 +821,33 @@
       if (dead) return;
       now = typeof now === "number" ? now : performance.now();
       CLOCK = now;
-      // dt 钳制在 [0,64]：系统时钟回拨会得到负值，令 smoothK 变负、缓动发散；超过 64ms（卡顿/后台恢复）则截顶防跳变。
-      var dt = lastFrame ? clamp(now - lastFrame, 0, 64) : 16;
+      var dt = lastFrame ? Math.min(64, now - lastFrame) : 16;
       lastFrame = now;
-      try {
-        if (!resize()) return;
-        var r = sampleRig(now, dt);
-        g.setTransform(1, 0, 0, 1, 0, 0);
-        g.clearRect(0, 0, canvas.width, canvas.height);
-        g.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offX, dpr * offY);
-        g.lineJoin = "round"; g.lineCap = "round";
-        // 遮挡顺序：人物 → 桌面道具（压住下摆）→ 手（越过桌沿落在键上）
-        // 单帧只画一个立绘（不叠化/不交叉淡入）：动作优先，其次当前姿态，切换瞬间直接换帧，
-        // 连贯性由 sampleRig 里逐帧缓动的姿态变换（头转/身体缩放）保证。
-        var base = S.pose;
-        var actPose = r.act && (ACTS[r.act.name] && (ACTS[r.act.name].pose || r.act.name));
-        // 立绘在动作刚起步（env>0.12，约 130ms）就切，不再等到动作中段；
-        // 头部/身体的缓动变换仍在，所以硬切立绘不会显得突兀。
-        var pose = (r.env > 0.12 && actPose && SPLIT[actPose]) ? actPose : base;
-        drawFigure(pose, 1, r.tr);
-        drawGaze(pose, r.lid, r.tr);
-        drawLids(pose, r.lid, r.tr);
-        drawDeskShade();
-        if (showKeyboard) drawKeyboard(now);
-        if (showMouse) drawMouse(now);
-        drawAmbientQi(now);
-        drawQi(now);
-        drawBubbles(now);
-        if (afterRender) afterRender();
-      } catch (e) {
-        // 单帧异常不能中断 rAF 链，否则桌宠永久卡死；把错误上报后继续下一帧。
-        if (options.onError) options.onError("pet-anim: frame " + String(e));
-      } finally {
-        schedule();
-      }
+      if (!resize()) { schedule(); return; }
+      var r = sampleRig(now, dt);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offX, dpr * offY);
+      g.lineJoin = "round"; g.lineCap = "round";
+      // 遮挡顺序：人物 → 桌面道具（压住下摆）→ 手（越过桌沿落在键上）
+      // 单帧只画一个立绘（不叠化/不交叉淡入）：动作优先，其次当前姿态，切换瞬间直接换帧，
+      // 连贯性由 sampleRig 里逐帧缓动的姿态变换（头转/身体缩放）保证。
+      var base = S.pose;
+      var actPose = r.act && (ACTS[r.act.name].pose || r.act.name);
+      // 立绘在动作刚起步（env>0.12，约 130ms）就切，不再等到动作中段；
+      // 头部/身体的缓动变换仍在，所以硬切立绘不会显得突兀。
+      var pose = (r.env > 0.12 && actPose && SPLIT[actPose]) ? actPose : base;
+      drawFigure(pose, 1, r.tr);
+      drawGaze(pose, r.lid, r.tr);
+      drawLids(pose, r.lid, r.tr);
+      drawDeskShade();
+      if (showKeyboard) drawKeyboard(now);
+      if (showMouse) drawMouse(now);
+      drawAmbientQi(now);
+      drawQi(now);
+      drawBubbles(now);
+      if (afterRender) afterRender();
+      schedule();
     }
     function schedule() {
       if (dead || manualRender) return;
@@ -971,7 +914,7 @@
     /* ================= 对外接口 ================= */
     return {
       setInput: function (keys, buttons) {
-        keys = asSet(keys); buttons = asSet(buttons);
+        keys = keys || new Set(); buttons = buttons || new Set();
         var t = nowMs();
         for (var code of shownKeys) {
           if (!keys.has(code)) shownKeys.delete(code);
@@ -1088,8 +1031,6 @@
         if (raf) cancelAnimationFrame(raf);
         window.clearTimeout(timer);
         window.clearInterval(renderTimer);
-        if (sizeObserver) { try { sizeObserver.disconnect(); } catch (e) {} sizeObserver = null; }
-        else window.removeEventListener("resize", markSizeDirty);
         afterRender = null;
         canvas.remove();
       }
