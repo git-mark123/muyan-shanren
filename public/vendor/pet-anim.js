@@ -124,7 +124,7 @@
     var MOUSE = { x: 806, y: 596, w: 74, h: 70 };
     var U = 36, KB_ROWS = 5;
     var KBX = KB.fx0, KBY = KB.by, KB_W = KB.fx1 - KB.fx0;
-    var KEYS = [], KEYMAP = {};
+    var KEYS = [], KEYMAP = {}, hotKeys = [], kbBgGrad = null;
 
     function kbPoint(u, v) {
       var lx = lerp(KB.bx0, KB.fx0, v), rx = lerp(KB.bx1, KB.fx1, v);
@@ -182,6 +182,18 @@
         KEYS.push(rec); KEYMAP[rec.code] = rec;
       });
       KEYS.sort(function (a, b) { return a.v - b.v; });   // 后排先画，前排压在上面
+      // 键盘几何固定，渐变对象可复用：避免每帧给 ~70 个键帽重建渐变（渲染热点）
+      kbBgGrad = g.createLinearGradient(0, KB.by, 0, KB.fy);
+      kbBgGrad.addColorStop(0, "#fcf8ef"); kbBgGrad.addColorStop(0.52, "#efe9db"); kbBgGrad.addColorStop(1, "#d8d0bf");
+      KEYS.forEach(function (k) {
+        k.gradNormal = g.createLinearGradient(0, k.y, 0, k.y + k.h);
+        k.gradNormal.addColorStop(0, "#ffffff"); k.gradNormal.addColorStop(1, "#e9e3d5");
+        k.gradMod = g.createLinearGradient(0, k.y, 0, k.y + k.h);
+        k.gradMod.addColorStop(0, "#f2eee3"); k.gradMod.addColorStop(1, "#d9d2c1");
+        k.gradHot = g.createLinearGradient(0, k.y, 0, k.y + k.h);
+        k.gradHot.addColorStop(0, "#fffbe8"); k.gradHot.addColorStop(1, "#e8c469");
+      });
+      hotKeys.length = 0;
       var f = KEYMAP["KeyF"], j = KEYMAP["KeyJ"];
       REST.L = f ? { x: f.x + f.w * 0.5, y: f.y + f.h * 0.62 } : handPoint(0.352, 0.5);
       REST.R = j ? { x: j.x + j.w * 0.5, y: j.y + j.h * 0.62 } : handPoint(0.648, 0.5);
@@ -218,10 +230,10 @@
       pointer: { x: 0.24, y: -0.04 }, wigX: 0, wigY: 0,
       headX: 0, headY: 0, eyeX: 0,
       blink: { mode: "wait", t: 0, delay: 5200, lid: 0, dbl: false },
-      sleeping: false, act: null, nextIdle: 5600,
+      sleeping: false, act: null, nextIdle: 4600, idleGaze: 0,
       pose: "idle",   // 当前主姿态（直接切换，不叠化）
       // 变换平滑缓存：把「目标变换」与「渲染变换」分离，逐帧缓动逼近，形成关键帧过渡
-      smooth: { headRot: 0, headDy: 0, bodySy: 0, bounce: 0 },
+      smooth: { headRot: 0, headDy: 0, bodySy: 0, bounce: 0, bodyDy: 0 },
       bubbles: [],
       qi: [],
       hands: {
@@ -230,14 +242,14 @@
       }
     };
     var ACTS = {
-      stretch: { dur: 2200, headRot: -6, bodySy: 0.045 },
-      yawn: { dur: 2000, headRot: -3, lid: 0 },
-      beard: { dur: 2100, headRot: 4 },
-      book: { dur: 1900, headRot: 6 },
-      divine: { dur: 2300, headRot: 4, lid: 0 },
-      happy: { dur: 1500, bounce: 1.6 },
-      lookL: { dur: 1200, headRot: -8, pose: "idle" },
-      lookR: { dur: 1200, headRot: 8, pose: "idle" }
+      stretch: { dur: 2200, headRot: -11, bodySy: 0.075, headDy: -5, bodyDy: -5 },
+      yawn: { dur: 2000, headRot: -5, headDy: 3, lid: 0 },
+      beard: { dur: 2100, headRot: 13, headDy: -6 },
+      book: { dur: 1900, headRot: 9, headDy: 4 },
+      divine: { dur: 2300, headRot: -7, headDy: -3, lid: 0 },
+      happy: { dur: 1500, bounce: 2.6 },
+      lookL: { dur: 1400, headRot: -13, pose: "idle" },
+      lookR: { dur: 1400, headRot: 13, pose: "idle" }
     };
     var activeLayout = "65";
     var sleepMinutes = +options.sleepMinutes;
@@ -265,6 +277,7 @@
       var now = nowMs();
       // 打字时切「捧书看书」姿态，并在键帽上触发高亮爆发 + 波纹扩散特效
       key.hit = now;
+      if (hotKeys.indexOf(key) < 0) hotKeys.push(key);
       lastKeyAt = now; lastActivity = now;
     }
     function pressMouse() {
@@ -340,7 +353,11 @@
       // 主姿态直接切换（不叠化）：idle/book/sleep 之间即时换立绘，
       // 连贯性由下方逐帧缓动的姿态变换保证。
       S.pose = S.sleeping ? "sleep" : (now - lastKeyAt < 3000 ? "book" : "idle");
-      var gx = clamp(S.pointer.x + S.wigX, -1, 1);
+      // idle 时自主缓慢视线游移（约 7.3s 一个来回），让角色"活"起来；不与鼠标/打字视线争抢
+      var canIdleGaze = !S.act && !S.sleeping && now - lastKeyAt > 2500 && now - lastMouseAt > 2500;
+      var gazeTarget = canIdleGaze ? Math.sin(PI2 * t / 7.3) * 0.18 : 0;
+      S.idleGaze += (gazeTarget - S.idleGaze) * smoothK(dt, 700);
+      var gx = clamp(S.pointer.x + S.wigX + S.idleGaze, -1, 1);
       var gy = clamp(S.pointer.y + S.wigY, -1, 1);
       S.headX += (gx - S.headX) * smoothK(dt, 95);
       S.headY += (gy - S.headY) * smoothK(dt, 95);
@@ -350,12 +367,12 @@
       if (!S.act && now > S.nextIdle && !S.sleeping && idleActions) {
         var pool = ["stretch", "yawn", "beard", "book", "divine", "happy", "lookL", "lookR"];
         triggerAct(pool[Math.floor(rnd() * pool.length)], now);
-        S.nextIdle = now + 7500 + rnd() * 5500;
+        S.nextIdle = now + 4800 + rnd() * 3800;
       }
       updateHands(now, dt);
-      var breath = 0.5 - 0.5 * Math.cos(PI2 * t / 4.2);
+      var breath = 0.5 - 0.5 * Math.cos(PI2 * t / 3.6);
       var sway = Math.sin(PI2 * t / 11 + 0.6);
-      var headBreath = Math.sin(PI2 * (t - 0.14) / 4.2);
+      var headBreath = Math.sin(PI2 * (t - 0.14) / 3.6);
       var act = S.act, env = 0, a = null;
       if (act) {
         var u = (now - act.start) / act.dur;
@@ -369,11 +386,12 @@
         }
       }
       var aLid = a ? (a.lid || 0) * env : 0;
-      // 目标变换值（动作驱动的头部旋转/位移、身体缩放、弹跳）
+      // 目标变换值（动作驱动的头部旋转/位移、身体缩放、弹跳、身体位移）
       var tHeadRot = (S.sleeping ? 9 : 0) + (a ? (a.headRot || 0) * env : 0);
-      var tHeadDy = 1.6 * headBreath + S.headY * 3 + (S.sleeping ? 4 : 0);
-      var tBodySy = (S.sleeping ? 0.010 : 0.014) * breath + (a ? (a.bodySy || 0) * env : 0);
+      var tHeadDy = 2.6 * headBreath + S.headY * 3 + (S.sleeping ? 4 : 0) + (a ? (a.headDy || 0) * env : 0);
+      var tBodySy = (S.sleeping ? 0.016 : 0.024) * breath + (a ? (a.bodySy || 0) * env : 0);
       var tBounce = a && a.bounce ? a.bounce * Math.abs(Math.sin(PI2 * t / 0.5)) * env : 0;
+      var tBodyDy = a && a.bodyDy ? a.bodyDy * env : 0;
       // 逐帧缓动逼近：变换值平滑跟随目标，动作进出自然形成关键帧过渡（消除瞬间突变）
       var sm = S.smooth;
       var kRot = smoothK(dt, 160), kDy = smoothK(dt, 140), kSy = smoothK(dt, 160), kB = smoothK(dt, 90);
@@ -381,12 +399,13 @@
       sm.headDy += (tHeadDy - sm.headDy) * kDy;
       sm.bodySy += (tBodySy - sm.bodySy) * kSy;
       sm.bounce += (tBounce - sm.bounce) * kB;
+      sm.bodyDy += (tBodyDy - sm.bodyDy) * kB;
       var tr = {
         body: {
           rot: 0.55 * sway * (S.sleeping ? 0.4 : 1),
-          sx: 1 - 0.004 * breath,
+          sx: 1 - 0.008 * breath,
           sy: 1 + sm.bodySy,
-          dy: (S.sleeping ? 7 : 0) + sm.bounce
+          dy: (S.sleeping ? 7 : 0) + sm.bounce + sm.bodyDy
         },
         head: {
           dx: S.headX * 5,
@@ -482,10 +501,8 @@
       roundQuad(bottom, KBR); g.fillStyle = "#b7ad99"; g.fill();
 
       roundQuad(base, KBR);
-      // 米白底座：与鼠标同色系渐变
-      var bg = g.createLinearGradient(0, KB.by, 0, KB.fy);
-      bg.addColorStop(0, "#fcf8ef"); bg.addColorStop(0.52, "#efe9db"); bg.addColorStop(1, "#d8d0bf");
-      g.fillStyle = bg; g.fill();
+      // 米白底座：渐变在 applyLayout 中缓存复用
+      g.fillStyle = kbBgGrad; g.fill();
       g.strokeStyle = "rgba(92,85,72,.58)"; g.lineWidth = 2; g.stroke();
 
       KEYS.forEach(function (k) {          // 已按纵深排序，靠前的键压在靠后的键上
@@ -506,13 +523,9 @@
         g.fill();
         g.restore();
 
-        // 键帽顶面（白色/浅米渐变，与鼠标同色系）
+        // 键帽顶面（渐变在 applyLayout 中缓存，按 hot/mod/normal 复用）
         roundQuad(top, kr);
-        var gr = g.createLinearGradient(0, k.y, 0, k.y + k.h);
-        if (hot) { gr.addColorStop(0, "#fffbe8"); gr.addColorStop(1, "#e8c469"); }
-        else if (k.accent === "mod") { gr.addColorStop(0, "#f2eee3"); gr.addColorStop(1, "#d9d2c1"); }
-        else { gr.addColorStop(0, "#ffffff"); gr.addColorStop(1, "#e9e3d5"); }
-        g.fillStyle = gr; g.fill();
+        g.fillStyle = hot ? k.gradHot : (k.accent === "mod" ? k.gradMod : k.gradNormal); g.fill();
         g.strokeStyle = hot ? "rgba(180,130,40,.9)" : "rgba(120,112,96,.5)";
         g.lineWidth = 1.1; g.stroke();
 
@@ -527,7 +540,11 @@
       });
 
       // —— 按键神奇特效：向外扩散波纹（画在最上层）——
-      KEYS.forEach(function (k) {
+      // 只遍历近期有按键的 hotKeys，不再每帧扫全部 ~70 个键。
+      for (var hi = hotKeys.length - 1; hi >= 0; hi--) {
+        if (now - hotKeys[hi].hit >= 650) hotKeys.splice(hi, 1);
+      }
+      hotKeys.forEach(function (k) {
         var age = now - k.hit;
         if (age < 0 || age >= 650) return;
         var c = keyCenter(k, 0);
@@ -548,12 +565,19 @@
           g.restore();
         }
 
-        // 放大版按键：按下瞬间键帽向上弹出放大（1.0 → 1.55），带标签，最后 120ms 淡出
-        var bUp = Math.min(1, age / 90);
-        var bigScale = 1 + 0.55 * (1 + 1.4 * Math.pow(bUp - 1, 3) + 0.4 * Math.pow(bUp - 1, 2)); // easeOutBack 回弹
-        var bigFade = age > 530 ? Math.max(0, 1 - (age - 530) / 120) : 1;
-        var lift = -6 - 14 * bUp;
+        // 放大版按键：从真实键位「弹起」而非悬空贴片——起跳 lift≈0，随回弹升到 -13px；
+        // 原键位留一处凹陷暗面作视觉锚点；放大峰值 1.42，最后 140ms 淡出。
+        var bUp = Math.min(1, age / 110);
+        var bigScale = 1 + 0.42 * (1 + 1.7 * Math.pow(bUp - 1, 3) + 0.7 * Math.pow(bUp - 1, 2)); // easeOutBack 回弹
+        var bigFade = age > 480 ? Math.max(0, 1 - (age - 480) / 140) : 1;
+        var lift = -2 - 11 * smoothstep(bUp);
         if (bigFade > 0.01) {
+          // 原键位凹陷暗面：把放大键帽「锚」在键盘上，消除悬浮贴片感
+          g.save();
+          g.globalAlpha = 0.32 * bUp * bigFade;
+          roundQuad(k.quad, clamp(Math.min(k.w, k.h) * 0.32, 3, 7));
+          g.fillStyle = "#a89e88"; g.fill();
+          g.restore();
           var bq = k.quad.map(function (p) {
             return { x: cx + (p.x - cx) * bigScale, y: cy + (p.y - cy) * bigScale + lift };
           });
@@ -801,7 +825,9 @@
       // 连贯性由 sampleRig 里逐帧缓动的姿态变换（头转/身体缩放）保证。
       var base = S.pose;
       var actPose = r.act && (ACTS[r.act.name].pose || r.act.name);
-      var pose = (r.env > 0.5 && actPose && SPLIT[actPose]) ? actPose : base;
+      // 立绘在动作刚起步（env>0.12，约 130ms）就切，不再等到动作中段；
+      // 头部/身体的缓动变换仍在，所以硬切立绘不会显得突兀。
+      var pose = (r.env > 0.12 && actPose && SPLIT[actPose]) ? actPose : base;
       drawFigure(pose, 1, r.tr);
       drawGaze(pose, r.lid, r.tr);
       drawLids(pose, r.lid, r.tr);
@@ -920,7 +946,7 @@
         }
         if ("idleActions" in o) {
           idleActions = !!o.idleActions; S.act = null;
-          S.nextIdle = nowMs() + 6000 + rnd() * 5000;
+          S.nextIdle = nowMs() + 4200 + rnd() * 3600;
         }
         if ("showKeyLabels" in o) showKeyLabels = !!o.showKeyLabels;
         if ("pixelRatio" in o) { dpr = clamp(+o.pixelRatio || 1, 1, 3); resize(); }
@@ -946,6 +972,7 @@
         S.bubbles.length = 0; S.qi.length = 0;
         ["L", "R"].forEach(function (s) { S.hands[s].task = null; S.hands[s].label = "—"; });
         KEYS.forEach(function (k) { k.hit = -1e9; });
+        hotKeys.length = 0;
       },
       state: function () {
         var t = nowMs();
