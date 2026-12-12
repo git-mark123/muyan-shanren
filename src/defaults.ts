@@ -1,0 +1,28 @@
+import type { AppSettings } from "./types";
+
+export const defaultSettings: AppSettings = {
+  x: null,
+  y: null,
+  scale: 0.8,
+  opacity: 1,
+  alwaysOnTop: true,
+  clickThroughLocked: false,
+  purrPet: true,
+  purrSleep: false,
+  autostart: false,
+  runAsAdmin: false,
+  privacyMode: false,
+  leftMouse: false,
+  sleepMinutes: 5,
+  idleActions: true,
+  showKeyLabels: true,
+  keyboardLayout: "65",
+  language: "auto",
+  captureBackground: "green",
+  streamGreenScreen: false,
+  showTrayIcon: true,
+  reminderEnabled: false,
+  reminderTextEnabled: true,
+  reminderText: "",
+  reminderIntervalMinutes: 30,
+};

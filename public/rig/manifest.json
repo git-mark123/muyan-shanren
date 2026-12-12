@@ -1,0 +1,34 @@
+{
+  "canvas": 1440,
+  "parts": [
+    { "name": "hairBack", "file": "hair-back.png", "z": 5, "pivot": [702, 655] },
+    { "name": "body", "file": "body.png", "z": 10, "pivot": [719, 923] },
+    { "name": "sleeveUpperL", "file": "arm-upper-L.png", "z": 15, "pivot": [581, 704] },
+    { "name": "sleeveUpperR", "file": "arm-upper-R.png", "z": 15, "pivot": [968, 706] },
+    { "name": "sleeveForeL", "file": "arm-fore-L.png", "z": 16, "pivot": [548, 792] },
+    { "name": "sleeveForeR", "file": "arm-fore-R.png", "z": 16, "pivot": [939, 798] },
+    { "name": "faceBook", "file": "book.png", "z": 18, "pivot": [845, 705] },
+    { "name": "faceTop", "file": "head.png", "z": 20, "pivot": [761, 488] },
+    { "name": "beard", "file": "beard.png", "z": 22, "pivot": [708, 653] },
+    { "name": "faceWhisk", "file": "whisk.png", "z": 25, "pivot": [579, 587] },
+    { "name": "facePatchL", "file": "hand-L.png", "z": 30, "pivot": [594, 604] },
+    { "name": "facePatchR", "file": "hand-R.png", "z": 30, "pivot": [882, 743] },
+    { "name": "armUpperL", "file": "_blank.png", "z": 35, "pivot": [581, 704] },
+    { "name": "armForeL", "file": "_blank.png", "z": 35, "pivot": [548, 792] },
+    { "name": "handL", "file": "_blank.png", "z": 35, "pivot": [594, 604] },
+    { "name": "armUpperR", "file": "_blank.png", "z": 35, "pivot": [968, 706] },
+    { "name": "armForeR", "file": "_blank.png", "z": 35, "pivot": [939, 798] },
+    { "name": "handR", "file": "_blank.png", "z": 35, "pivot": [882, 743] },
+    { "name": "whisk", "file": "_blank.png", "z": 35, "pivot": [579, 587] },
+    { "name": "book", "file": "_blank.png", "z": 35, "pivot": [845, 705] }
+  ],
+  "anchors": {
+    "neck": [760, 805],
+    "eyeCenter": [765, 655],
+    "wristL": [594, 604],
+    "wristR": [882, 743],
+    "shoulderL": [610, 850],
+    "shoulderR": [910, 850]
+  },
+  "patches": []
+}
