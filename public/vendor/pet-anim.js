@@ -426,23 +426,26 @@
     }
 
     /* ================= 绘制 ================= */
-    // 整图变换：以头部锚点(256,210)为轴心旋转/缩放/位移整张立绘。
-    // 旧版把立绘切成头/身两层分别变换（头转、身不转），头部切片底部的水平切线旋转后
-    // 变成斜线，长发末端与静止身体错位，露出一道灰白断口（用户说的「头发毛刺边」）。
-    // 改为整图统一变换后，从根上不存在切片切线，任何角度都不会断层。
-    // 呼吸/弹跳/视线跟随并入这一个变换，观感依旧生动。
-    function figureTransform(tr) {
+    function headTransform(tr) {
       var ax = FIG_X + 256 * FIG_SCALE, ay = FIG_Y + 210 * FIG_SCALE;
-      g.translate(ax + tr.head.dx * FIG_SCALE, ay + (tr.head.dy + tr.body.dy) * FIG_SCALE);
-      g.rotate((tr.head.rot + tr.body.rot) * RAD);
-      g.scale(FIG_SCALE * tr.body.sx, FIG_SCALE * tr.body.sy);
+      g.translate(ax + tr.head.dx * FIG_SCALE, ay + tr.head.dy * FIG_SCALE);
+      g.rotate(tr.head.rot * RAD);
+      g.scale(FIG_SCALE, FIG_SCALE);
       g.translate(-256, -210);
     }
-    function headTransform(tr) { figureTransform(tr); }   // 兼容：眼睛/眼睑沿用同一变换
+    function bodyTransform(s, tr) {
+      var ax = FIG_X + 256 * FIG_SCALE;
+      var ay = FIG_Y + s.h * 0.92 * FIG_SCALE + tr.body.dy * FIG_SCALE;
+      g.translate(ax, ay);
+      g.rotate(tr.body.rot * RAD);
+      g.scale(FIG_SCALE * tr.body.sx, FIG_SCALE * tr.body.sy);
+      g.translate(-256, -s.h * 0.92);
+    }
     function drawFigure(name, alpha, tr) {
-      var im = IMG[name]; if (!im || !im.naturalWidth) return;
+      var s = SPLIT[name]; if (!s) return;
       g.save(); g.globalAlpha = alpha;
-      g.save(); figureTransform(tr); g.drawImage(im, 0, 0); g.restore();
+      g.save(); bodyTransform(s, tr); g.drawImage(s.body, 0, 0); g.restore();
+      g.save(); headTransform(tr); g.drawImage(s.head, 0, 0); g.restore();
       g.restore();
     }
     function drawLids(name, lid, tr) {
@@ -824,10 +827,8 @@
       var r = sampleRig(now, dt);
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, canvas.width, canvas.height);
-        g.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offX, dpr * offY);
-        g.lineJoin = "round"; g.lineCap = "round";
-        // 高质量插值：整图旋转时头发/胡须边缘更平滑（扭头不再有锯齿毛刺边）
-        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+      g.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offX, dpr * offY);
+      g.lineJoin = "round"; g.lineCap = "round";
       // 遮挡顺序：人物 → 桌面道具（压住下摆）→ 手（越过桌沿落在键上）
       // 单帧只画一个立绘（不叠化/不交叉淡入）：动作优先，其次当前姿态，切换瞬间直接换帧，
       // 连贯性由 sampleRig 里逐帧缓动的姿态变换（头转/身体缩放）保证。
@@ -835,7 +836,7 @@
       var actPose = r.act && (ACTS[r.act.name].pose || r.act.name);
       // 立绘在动作刚起步（env>0.12，约 130ms）就切，不再等到动作中段；
       // 头部/身体的缓动变换仍在，所以硬切立绘不会显得突兀。
-      var pose = (r.env > 0.12 && actPose && IMG[actPose] && IMG[actPose].naturalWidth) ? actPose : base;
+      var pose = (r.env > 0.12 && actPose && SPLIT[actPose]) ? actPose : base;
       drawFigure(pose, 1, r.tr);
       drawGaze(pose, r.lid, r.tr);
       drawLids(pose, r.lid, r.tr);
