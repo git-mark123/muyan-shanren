@@ -72,8 +72,9 @@
     }
 
     /* ================= 立绘资源 ================= */
-    var POSES = ["idle", "typing", "sleep", "happy", "beard", "book", "divine", "stretch", "yawn"];
-    var IMG = {}, SPLIT = {}, loaded = 0;
+    var POSES = ["idle", "typing", "sleep", "happy", "beard", "book", "divine", "stretch", "yawn",
+      "turnL_10", "turnL_20", "turnR_10", "turnR_20"];
+    var IMG = {}, loaded = 0;
     var EYES = {
       idle: [[191, 230], [319, 229]], beard: [[191, 230], [319, 229]],
       book: [[191, 230], [319, 229]], divine: [[191, 230], [319, 229]],
@@ -81,37 +82,10 @@
       happy: [[191, 230], [319, 229]], typing: [[191, 230], [319, 229]],
       sleep: null
     };
-    function makeSplit(img) {
-      var w = img.naturalWidth, h = img.naturalHeight;
-      var cut = Math.round(h * 0.42), f = Math.round(h * 0.045);
-      // 头身双不透明重叠带：head 的不透明区下延到 cut+ov，body 的上延到 cut-ov。
-      // 扭头时 head 绕颈部旋转，接缝线在角色轮廓两侧会上下错位 ±(轮廓半宽·sinθ)
-      // （13° 时约 ±26px）；若头/身渐隐带在 cut 处刚好错开，错位就会露出竖向透明缝，
-      // 在垂落的长发/脖子交界处表现为「头发缺口」。这里留 ~2ov 的双不透明带把错位吞掉，
-      // 两份同内容叠加 alpha 仍为 255，既不透背景也不产生半透明横线。
-      var ov = Math.round(f * 1.5);
-      function part(head) {
-        var c = document.createElement("canvas"); c.width = w; c.height = h;
-        var x = c.getContext("2d");
-        x.drawImage(img, 0, 0);
-        x.globalCompositeOperation = "destination-in";
-        // head: cut+ov → cut+3f 渐隐；body: cut-3f → cut-ov 渐显。
-        // 中间 cut-ov ~ cut+ov 两片都不透明，旋转错位被完全覆盖。
-        var gr = x.createLinearGradient(0,
-          head ? cut + ov : cut - f * 3,
-          0,
-          head ? cut + f * 3 : cut - ov);
-        if (head) { gr.addColorStop(0, "#000"); gr.addColorStop(1, "transparent"); }
-        else { gr.addColorStop(0, "transparent"); gr.addColorStop(1, "#000"); }
-        x.fillStyle = gr; x.fillRect(0, 0, w, h);
-        return c;
-      }
-      return { head: part(true), body: part(false), w: w, h: h };
-    }
     POSES.forEach(function (name) {
       var im = new Image();
       im.onload = function () {
-        IMG[name] = im; SPLIT[name] = makeSplit(im); loaded++;
+        IMG[name] = im; loaded++;
         if (options.onDebug) options.onDebug("sprite:" + name);
       };
       im.onerror = function () {
@@ -250,16 +224,27 @@
         R: { cur: { x: 0, y: 0 }, task: null, down: 0, lift: 0, label: "—" }
       }
     };
+    // 所有动作一律用「画好的整张立绘」播放，不再对任何一张图做头部分带形变。
+    // 带专属立绘的动作直接用对应立绘；lookL/lookR 用 5 帧转头序列（idle→10°→20°→10°→idle）。
+    // headRot/headDy/bodySy 等形变参数全部停用，仅保留整体呼吸与轻微弹跳（整图仿射，无接缝）。
     var ACTS = {
-      stretch: { dur: 2200, headRot: -11, bodySy: 0.075, headDy: -5, bodyDy: -5 },
-      yawn: { dur: 2000, headRot: -5, headDy: 3, lid: 0 },
-      beard: { dur: 2100, headRot: 13, headDy: -6 },
-      book: { dur: 1900, headRot: 9, headDy: 4 },
-      divine: { dur: 2300, headRot: -7, headDy: -3, lid: 0 },
-      happy: { dur: 1500, bounce: 2.6 },
-      lookL: { dur: 1400, headRot: -13, pose: "idle" },
-      lookR: { dur: 1400, headRot: 13, pose: "idle" }
+      stretch: { dur: 2200, pose: "stretch" },
+      yawn: { dur: 2000, pose: "yawn" },
+      beard: { dur: 2100, pose: "beard" },
+      book: { dur: 1900, pose: "book" },
+      divine: { dur: 2300, pose: "divine" },
+      happy: { dur: 1500, pose: "happy", bounce: 2.6 },
+      lookL: { dur: 1500, pose: "idle" },
+      lookR: { dur: 1500, pose: "idle" }
     };
+    // 转头帧选择：由「动作自身进度」驱动，在 0→10°→20°→10°→0 之间切画好的帧。
+    function turnFrameFor(u, dir) {
+      // u 为动作包络 0..1；升到 20°帧再回落，形成完整画出来的过渡。
+      var amt = 20 * u;
+      if (amt >= 13) return dir < 0 ? "turnL_20" : "turnR_20";
+      if (amt >= 4) return dir < 0 ? "turnL_10" : "turnR_10";
+      return "idle";
+    }
     var activeLayout = "65";
     var sleepMinutes = +options.sleepMinutes;
     var SLEEP_AFTER = sleepMinutes > 0 ? clamp(sleepMinutes, 1, 120) * 60000 : 5 * 60000;
@@ -394,92 +379,45 @@
           env = u < inW ? smoothstep(u / inW) : (u > 1 - outW ? smoothstep((1 - u) / outW) : 1);
         }
       }
-      var aLid = a ? (a.lid || 0) * env : 0;
-      // 目标变换值（动作驱动的头部旋转/位移、身体缩放、弹跳、身体位移）
-      var tHeadRot = (S.sleeping ? 9 : 0) + (a ? (a.headRot || 0) * env : 0);
-      var tHeadDy = 2.6 * headBreath + S.headY * 3 + (S.sleeping ? 4 : 0) + (a ? (a.headDy || 0) * env : 0);
-      var tBodySy = (S.sleeping ? 0.016 : 0.024) * breath + (a ? (a.bodySy || 0) * env : 0);
+      // 头部不再做任何形变：呼吸/摇摆只作用于「整张立绘」的仿射变换。
+      // 转头由 frame() 切换到画好的角度帧完成，与这里的变换无关。
+      var tBodySy = (S.sleeping ? 0.016 : 0.024) * breath;
       var tBounce = a && a.bounce ? a.bounce * Math.abs(Math.sin(PI2 * t / 0.5)) * env : 0;
-      var tBodyDy = a && a.bodyDy ? a.bodyDy * env : 0;
-      // 逐帧缓动逼近：变换值平滑跟随目标，动作进出自然形成关键帧过渡（消除瞬间突变）
       var sm = S.smooth;
-      var kRot = smoothK(dt, 160), kDy = smoothK(dt, 140), kSy = smoothK(dt, 160), kB = smoothK(dt, 90);
-      sm.headRot += (tHeadRot - sm.headRot) * kRot;
-      sm.headDy += (tHeadDy - sm.headDy) * kDy;
+      var kSy = smoothK(dt, 160), kB = smoothK(dt, 90);
       sm.bodySy += (tBodySy - sm.bodySy) * kSy;
       sm.bounce += (tBounce - sm.bounce) * kB;
-      sm.bodyDy += (tBodyDy - sm.bodyDy) * kB;
       var tr = {
         body: {
           rot: 0.55 * sway * (S.sleeping ? 0.4 : 1),
           sx: 1 - 0.008 * breath,
           sy: 1 + sm.bodySy,
-          dy: (S.sleeping ? 7 : 0) + sm.bounce + sm.bodyDy
-        },
-        head: {
-          dx: S.headX * 5,
-          dy: sm.headDy,
-          rot: -0.4 * sway + S.headX * 5 + sm.headRot
+          dy: (S.sleeping ? 7 : 0) + sm.bounce
         }
       };
-      return { tr: tr, env: env, act: act, lid: clamp(Math.max(S.blink.lid, aLid), 0, 1) };
+      return { tr: tr, env: env, act: act, lid: 0 };
     }
 
     /* ================= 绘制 ================= */
-    // yaw 扭头：不再用 rotate（绕屏幕法线=歪头，且会让头身切线倾斜露断口）。
-    // 改为绕竖轴：头部逐水平带压缩，越靠下压缩越少，到切缝处衰减为 0，
-    // 因此切缝头部宽度 = 身体宽度，无台阶/断口；身体/手/书全程不动。
-    var YAW_CUT = Math.round(768 * 0.42) + Math.round(768 * 0.045); // 切缝下沿（makeSplit 的 cut+3f）
-    var YAW_FULL = 150;   // 此高度及以上扭头最强
-    var YAW_MAX = 0.17;   // 最大水平压缩（18° 时 17%）
-    // 权重：头部 100%，越往下越小，到切缝处 0（切缝头部宽度/位置 = 身体，杜绝断口/台阶）
-    function yawWeight(y) {
-      return y <= YAW_FULL ? 1 : (y >= YAW_CUT ? 0 : 1 - smoothstep((y - YAW_FULL) / (YAW_CUT - YAW_FULL)));
-    }
-    function yawScale(y, deg) { return 1 - Math.min(1, Math.abs(deg) / 18) * YAW_MAX * yawWeight(y); }
-    function yawShift(y, deg) { return deg * 1.2 * yawWeight(y); }  // 源像素，转向侧位移
-    function headBase(tr) {
-      return {
-        x: FIG_X + 256 * FIG_SCALE + tr.head.dx * FIG_SCALE,
-        y: FIG_Y + 210 * FIG_SCALE + tr.head.dy * FIG_SCALE
-      };
-    }
-    // 眼睛/眼睑在 y≈230，按该高度的 yaw 变换跟随头部
-    function headTransform(tr) {
-      var b = headBase(tr), deg = tr.head.rot;
-      var sc = yawScale(230, deg);
-      g.translate(b.x + yawShift(230, deg) * FIG_SCALE, b.y);
-      g.scale(FIG_SCALE * sc, FIG_SCALE);
-      g.translate(-256, -210);
-    }
-    function bodyTransform(s, tr) {
+    // 全新方案：立绘是「一张张画出来的完整 PNG」，转头就是切到对应角度的那张画。
+    // 不再有头身分切、不再有逐带压缩、不再有遮罩渐隐 —— 从根上不存在接缝/毛刺/断口/卡顿。
+    // 只对整张图施加极轻微的「整体」呼吸与摇摆（仿射变换，整图同步，绝无分层错位）。
+    var FIG_H = 768;
+    function figureTransform(tr) {
       var ax = FIG_X + 256 * FIG_SCALE;
-      var ay = FIG_Y + s.h * 0.92 * FIG_SCALE + tr.body.dy * FIG_SCALE;
+      var ay = FIG_Y + FIG_H * 0.92 * FIG_SCALE + tr.body.dy * FIG_SCALE;
       g.translate(ax, ay);
       g.rotate(tr.body.rot * RAD);
       g.scale(FIG_SCALE * tr.body.sx, FIG_SCALE * tr.body.sy);
-      g.translate(-256, -s.h * 0.92);
+      g.translate(-256, -FIG_H * 0.92);
     }
+    // 眼睛坐标仍需与整图同步；整图只有统一仿射，直接复用 figureTransform 即可。
+    function headTransform(tr) { figureTransform(tr); }
     function drawFigure(name, alpha, tr) {
-      var s = SPLIT[name]; if (!s) return;
+      var im = IMG[name]; if (!im) return;
       g.save(); g.globalAlpha = alpha;
-      // 身体层：完全静止（只有呼吸微缩放），不参与扭头
-      g.save(); bodyTransform(s, tr); g.drawImage(s.body, 0, 0); g.restore();
-      // 头部层：逐水平带 yaw 压缩（绕竖轴），身体/手/书不动、切缝处压缩与位移归零
-      var b = headBase(tr);
-      var deg = tr.head.rot;
-      var band = 2;                 // 带高（源像素），越小轮廓台阶越细
-      for (var y = 0; y < s.h; y += band) {
-        var y2 = Math.min(y + band, s.h), ym = (y + y2) / 2;
-        var sc = yawScale(ym, deg), sh = yawShift(ym, deg);
-        var dw = s.w * sc;
-        // 该带中轴(x=256)的屏幕位置：基础中轴 + 该带位移；以中轴为轴心缩放。
-        // 目标高度多加 0.6px 让相邻带轻微重叠，消除带间发丝级缝隙。
-        var mid = b.x + sh * FIG_SCALE;
-        g.drawImage(s.head, 0, y, s.w, y2 - y,
-          mid - 256 * FIG_SCALE * sc, b.y + (y - 210) * FIG_SCALE,
-          dw * FIG_SCALE, (y2 - y) * FIG_SCALE + 0.6);
-      }
+      figureTransform(tr);
+      g.drawImage(im, 0, 0, 512, FIG_H);
       g.restore();
     }
     function drawLids(name, lid, tr) {
@@ -850,6 +788,7 @@
 
     /* ================= 帧循环 ================= */
     var raf = 0, timer = 0, renderTimer = 0, lastFrame = 0, afterRender = null, dead = false, debugTicks = 0;
+    var dbgPose = null;
     function frame(now) {
       raf = 0; timer = 0;
       if (dead) return;
@@ -864,16 +803,27 @@
       g.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offX, dpr * offY);
       g.lineJoin = "round"; g.lineCap = "round";
       // 遮挡顺序：人物 → 桌面道具（压住下摆）→ 手（越过桌沿落在键上）
-      // 单帧只画一个立绘（不叠化/不交叉淡入）：动作优先，其次当前姿态，切换瞬间直接换帧，
-      // 连贯性由 sampleRig 里逐帧缓动的姿态变换（头转/身体缩放）保证。
-      var base = S.pose;
-      var actPose = r.act && (ACTS[r.act.name].pose || r.act.name);
-      // 立绘在动作刚起步（env>0.12，约 130ms）就切，不再等到动作中段；
-      // 头部/身体的缓动变换仍在，所以硬切立绘不会显得突兀。
-      var pose = (r.env > 0.12 && actPose && SPLIT[actPose]) ? actPose : base;
+      // 每个动作 = 一张张画好的立绘，转头 = 切到画好的角度帧。
+      // 全程不改一张图的像素形状，只整图仿射（呼吸/弹跳），绝无接缝毛刺。
+      var base = S.pose;                       // idle / book / sleep
+      var pose = base;
+      if (dbgPose) pose = dbgPose;              // 调试：钉住某一画好的帧（仅 debug 接口设置）
+      if (r.act && r.env > 0.10) {
+        var an = r.act.name;
+        if (an === "lookL" || an === "lookR") {
+          pose = turnFrameFor(r.env, an === "lookL" ? -1 : 1);
+        } else if (ACTS[an] && ACTS[an].pose && IMG[ACTS[an].pose]) {
+          pose = ACTS[an].pose;
+        }
+      }
+      if (!IMG[pose]) pose = "idle";
       drawFigure(pose, 1, r.tr);
-      drawGaze(pose, r.lid, r.tr);
-      drawLids(pose, r.lid, r.tr);
+      // 视线高光/眼睑只在正面立绘上叠加；转头帧由画师画好眼睛，不再覆盖偏移，避免错位。
+      var isTurn = pose.indexOf("turn") === 0;
+      if (!isTurn) {
+        drawGaze(pose, r.lid, r.tr);
+        drawLids(pose, r.lid, r.tr);
+      }
       drawDeskShade();
       if (showKeyboard) drawKeyboard(now);
       if (showMouse) drawMouse(now);
@@ -1057,6 +1007,7 @@
           if (name === "sleep") { S.sleeping = true; S.act = null; return; }
           triggerAct(name, t);
         },
+        forcePose: function (name) { dbgPose = name || null; },
         sleep: function () { S.sleeping = true; S.act = null; lastActivity = -1e9; },
         wake: function () { wake(nowMs()); }
       },
