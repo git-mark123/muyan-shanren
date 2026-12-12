@@ -426,11 +426,30 @@
     }
 
     /* ================= 绘制 ================= */
+    // yaw 扭头：不再用 rotate（绕屏幕法线=歪头，且会让头身切线倾斜露断口）。
+    // 改为绕竖轴：头部逐水平带压缩，越靠下压缩越少，到切缝处衰减为 0，
+    // 因此切缝头部宽度 = 身体宽度，无台阶/断口；身体/手/书全程不动。
+    var YAW_CUT = Math.round(768 * 0.42) + Math.round(768 * 0.045); // 切缝下沿（makeSplit 的 cut+3f）
+    var YAW_FULL = 150;   // 此高度及以上扭头最强
+    var YAW_MAX = 0.17;   // 最大水平压缩（18° 时 17%）
+    // 权重：头部 100%，越往下越小，到切缝处 0（切缝头部宽度/位置 = 身体，杜绝断口/台阶）
+    function yawWeight(y) {
+      return y <= YAW_FULL ? 1 : (y >= YAW_CUT ? 0 : 1 - smoothstep((y - YAW_FULL) / (YAW_CUT - YAW_FULL)));
+    }
+    function yawScale(y, deg) { return 1 - Math.min(1, Math.abs(deg) / 18) * YAW_MAX * yawWeight(y); }
+    function yawShift(y, deg) { return deg * 1.2 * yawWeight(y); }  // 源像素，转向侧位移
+    function headBase(tr) {
+      return {
+        x: FIG_X + 256 * FIG_SCALE + tr.head.dx * FIG_SCALE,
+        y: FIG_Y + 210 * FIG_SCALE + tr.head.dy * FIG_SCALE
+      };
+    }
+    // 眼睛/眼睑在 y≈230，按该高度的 yaw 变换跟随头部
     function headTransform(tr) {
-      var ax = FIG_X + 256 * FIG_SCALE, ay = FIG_Y + 210 * FIG_SCALE;
-      g.translate(ax + tr.head.dx * FIG_SCALE, ay + tr.head.dy * FIG_SCALE);
-      g.rotate(tr.head.rot * RAD);
-      g.scale(FIG_SCALE, FIG_SCALE);
+      var b = headBase(tr), deg = tr.head.rot;
+      var sc = yawScale(230, deg);
+      g.translate(b.x + yawShift(230, deg) * FIG_SCALE, b.y);
+      g.scale(FIG_SCALE * sc, FIG_SCALE);
       g.translate(-256, -210);
     }
     function bodyTransform(s, tr) {
@@ -444,8 +463,23 @@
     function drawFigure(name, alpha, tr) {
       var s = SPLIT[name]; if (!s) return;
       g.save(); g.globalAlpha = alpha;
+      // 身体层：完全静止（只有呼吸微缩放），不参与扭头
       g.save(); bodyTransform(s, tr); g.drawImage(s.body, 0, 0); g.restore();
-      g.save(); headTransform(tr); g.drawImage(s.head, 0, 0); g.restore();
+      // 头部层：逐水平带 yaw 压缩（绕竖轴），身体/手/书不动、切缝处压缩与位移归零
+      var b = headBase(tr);
+      var deg = tr.head.rot;
+      var band = 2;                 // 带高（源像素），越小轮廓台阶越细
+      for (var y = 0; y < s.h; y += band) {
+        var y2 = Math.min(y + band, s.h), ym = (y + y2) / 2;
+        var sc = yawScale(ym, deg), sh = yawShift(ym, deg);
+        var dw = s.w * sc;
+        // 该带中轴(x=256)的屏幕位置：基础中轴 + 该带位移；以中轴为轴心缩放。
+        // 目标高度多加 0.6px 让相邻带轻微重叠，消除带间发丝级缝隙。
+        var mid = b.x + sh * FIG_SCALE;
+        g.drawImage(s.head, 0, y, s.w, y2 - y,
+          mid - 256 * FIG_SCALE * sc, b.y + (y - 210) * FIG_SCALE,
+          dw * FIG_SCALE, (y2 - y) * FIG_SCALE + 0.6);
+      }
       g.restore();
     }
     function drawLids(name, lid, tr) {
