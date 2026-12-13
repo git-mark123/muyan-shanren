@@ -16,8 +16,10 @@ interface DaoistApi {
   headSideAt(clientX: number, clientY: number): number;
   hitRegions(): Region[];
   setPointerNdc(x: number, y: number): void;
+  mouseMovedSignal(power?: number): void;
   setMouseActive(): void;
   nudgeMouse(dx: number, dy: number): void;
+  mouseButton(button: string): void;
   setLayout(layout: string): void;
   setAfterRender(callback: (() => void) | null): void;
   captureFrame(opacity: number): ImageData | null;
@@ -56,11 +58,11 @@ export class DaoistPet {
   private keys = new Set<string>();
   private buttons = new Set<string>();
   private tickTimer = 0;
-  private smoothX = 0.5;
-  private smoothY = 0.5;
+  private smoothX = 0;
+  private smoothY = 0;
   private lastCursorAt = 0;
-  private rawX = 0.5;
-  private rawY = 0.5;
+  private rawX = 0;
+  private rawY = 0;
   private hasRaw = false;
   private regionsKey = "";
   private readonly win7Mode: boolean;
@@ -83,7 +85,10 @@ export class DaoistPet {
     const api = window.createDaoist(host, {
       sleepMinutes: settings.sleepMinutes,
       idleActions: settings.idleActions,
-      pixelRatio: win7Mode ? Math.max(1, window.devicePixelRatio || 1) : undefined,
+      // 之前只在 win7 模式传 pixelRatio，普通模式 dpr 恒为 1，
+      // 于是 627×456 的画布被系统按 1.5 倍拉伸到 941×684 —— 整只角色都是虚的，
+      // 任何细微动作都被糊掉。这里无条件传真实设备像素比。
+      pixelRatio: Math.max(1, window.devicePixelRatio || 1),
       win7Capture: win7Mode,
       manualRender: win7Mode,
       onError: (message) => {
@@ -139,6 +144,8 @@ export class DaoistPet {
         this.buttons.add(ev.button);
         this.api.setInput(this.keys, this.buttons);
         this.api.setMouseActive();
+        // 左/右/中键一律触发角色回应；以前只靠 buttons.size 差分，右键会漏。
+        this.api.mouseButton(ev.button);
         break;
       case "mouseUp":
         this.buttons.delete(ev.button);
@@ -148,20 +155,24 @@ export class DaoistPet {
         if (ev.delta) this.api.mouseWheel(ev.delta);
         break;
       case "mouseMoved": {
-        const now = performance.now();
-        const dt = this.lastCursorAt ? Math.min(0.1, (now - this.lastCursorAt) / 1000) : 0.016;
-        this.lastCursorAt = now;
-        const k = 1 - Math.exp(-dt * 14);
-        this.smoothX += (ev.nx - this.smoothX) * k;
-        this.smoothY += (ev.ny - this.smoothY) * k;
-
-        const dx = this.smoothX - (this.layout === "104" ? 0.49 : 0.47);
-        const dy = this.smoothY - 0.33;
-        this.api.setPointerNdc(Math.tanh(dx * 1.1), Math.tanh(dy * 1.1));
+        // 关键：后端已经给出 [-1,1] 线性目标值（窗口中心为原点、屏幕半宽为尺度），
+        // 这里**不做事件驱动平滑**——鼠标一停就不再有任何事件，事件驱动的平滑会永远
+        // 停在半路上（实测光标急停后还剩 20%，道具只滑了 1px，看起来像没反应）。
+        // 平滑改由渲染循环逐帧逼近（pet-anim 内部 90ms 低通），鼠标不动也能继续收敛到位。
+        // 移动幅度（归一化单位）：只用来决定浮尘的强弱，不影响是否触发。
+        const movedMag = this.hasRaw
+          ? Math.abs(ev.nx - this.rawX) + Math.abs(ev.ny - this.rawY)
+          : 0;
+        this.smoothX = ev.nx;
+        this.smoothY = ev.ny;
+        this.api.setPointerNdc(this.smoothX, this.smoothY);
+        // 鼠标只要在动就腾浮尘：这里不依赖指针数值变化，饱和到 ±1 也照常触发。
+        this.api.mouseMovedSignal(Math.min(1.3, 0.55 + movedMag * 4));
 
         if (this.hasRaw) {
-          const rawDx = (ev.nx - this.rawX) * this.host.clientWidth;
-          const rawDy = (ev.ny - this.rawY) * this.host.clientHeight;
+          // 后端尺度从「窗口宽」换成「屏幕半宽」，微分项按屏幕量级补齐。
+          const rawDx = (ev.nx - this.rawX) * 1900;
+          const rawDy = (ev.ny - this.rawY) * 1000;
           this.api.nudgeMouse(
             Math.max(-0.16, Math.min(0.16, rawDx * 0.004)),
             Math.max(-0.12, Math.min(0.12, rawDy * 0.004)),
@@ -170,6 +181,7 @@ export class DaoistPet {
         this.hasRaw = true;
         this.rawX = ev.nx;
         this.rawY = ev.ny;
+        this.lastCursorAt = performance.now();
         this.api.setMouseActive();
         break;
       }
@@ -183,6 +195,18 @@ export class DaoistPet {
     const side = this.api.headSideAt(clientX, clientY);
     if (!side) return null;
     return side > 0 ? "R" : "L";
+  }
+
+  /**
+   * 摸头：抬手抚头 + 冒心。
+   * 渲染器里 tapSide 早就写好了，但点击命中头部后一直直接 return，
+   * 用户点角色等于什么都没发生 —— 这是“没交互”体感最强的来源之一。
+   */
+  patHead(clientX: number, clientY: number): HandSide | null {
+    const side = this.pickHead(clientX, clientY);
+    if (!side) return null;
+    this.api.tap(side === "R" ? "Right" : "Left");
+    return side;
   }
 
   applySettings(next: AppSettings) {

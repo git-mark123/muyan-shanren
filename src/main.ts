@@ -56,7 +56,7 @@ function bindPointer() {
   canvas.addEventListener("pointerdown", async (e) => {
     if (e.button !== 0) return;
     // 按住头是摸头；按住身体才拖动窗口。
-    if (pet.pickHead(e.clientX, e.clientY)) return;
+    if (pet.patHead(e.clientX, e.clientY)) return;
 
     if (!isTauri) return;
     if (win7Mode) {

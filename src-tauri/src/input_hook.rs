@@ -251,14 +251,41 @@ pub fn start_global_hooks(app: AppHandle, settings: Arc<Mutex<AppSettings>>) {
     std::thread::spawn(move || run_macos_hook_loop(mac_app));
 }
 
+// 主显示器物理尺寸，进程生命周期内缓存（显示器变更/换缩放需重启刷新）。
+#[cfg(windows)]
+fn screen_metrics(app: &AppHandle) -> (f64, f64) {
+    static CACHE: OnceLock<(f64, f64)> = OnceLock::new();
+    *CACHE.get_or_init(|| {
+        app.primary_monitor()
+            .ok()
+            .flatten()
+            .map(|m| {
+                let s = m.size();
+                (s.width as f64, s.height as f64)
+            })
+            .unwrap_or((1920.0, 1080.0))
+    })
+}
+
+/// 鼠标坐标归一化。
+///
+/// 输出直接是 [-1,1]：光标在屏幕正中 → 0，屏幕最左/最右 → ∓1，不再做二次压缩。
+/// 以前这里先除以屏幕半宽、再在前端乘 4.5 过一遍 tanh，结果是除中心极小一块外
+/// 全部饱和在 ±1，道具只会在两端之间跳；现在改成线性直通，滑动是连续的。
 #[cfg(windows)]
 fn normalize_window_point(app: &AppHandle, x: i32, y: i32) -> (f64, f64) {
-    if let Some((px, py, width, height)) = crate::main_window_rect(app) {
-        let w = width.max(1) as f64;
-        let h = height.max(1) as f64;
-        return ((x - px) as f64 / w, (y - py) as f64 / h);
-    }
-    (0.5, 0.5)
+    let (sw, sh) = screen_metrics(app);
+    let half_w = (sw as f64 * 0.5).max(1.0);
+    let half_h = (sh as f64 * 0.5).max(1.0);
+    let (ax, ay) = if let Some((px, py, width, height)) = crate::main_window_rect(app) {
+        // 以「角色所在窗口」的中心为原点：光标压在角色身上时道具静止，远了才滑。
+        (px as f64 + width as f64 * 0.5, py as f64 + height as f64 * 0.5)
+    } else {
+        (half_w, half_h)
+    };
+    let nx = (x as f64 - ax) / half_w;
+    let ny = (y as f64 - ay) / half_h;
+    (nx.clamp(-1.0, 1.0), ny.clamp(-1.0, 1.0))
 }
 
 // Match the target window's pixel scale, including mixed-DPI macOS displays.
