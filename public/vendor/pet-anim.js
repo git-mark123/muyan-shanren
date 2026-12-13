@@ -72,8 +72,7 @@
     }
 
     /* ================= 立绘资源 ================= */
-    var POSES = ["idle", "typing", "sleep", "happy", "beard", "book", "divine", "stretch", "yawn",
-      "turnL_10", "turnL_20", "turnR_10", "turnR_20"];
+    var POSES = ["idle", "typing", "sleep", "happy", "beard", "book", "divine", "stretch", "yawn"];
     var IMG = {}, loaded = 0;
     var EYES = {
       idle: [[191, 230], [319, 229]], beard: [[191, 230], [319, 229]],
@@ -224,27 +223,17 @@
         R: { cur: { x: 0, y: 0 }, task: null, down: 0, lift: 0, label: "—" }
       }
     };
-    // 所有动作一律用「画好的整张立绘」播放，不再对任何一张图做头部分带形变。
-    // 带专属立绘的动作直接用对应立绘；lookL/lookR 用 5 帧转头序列（idle→10°→20°→10°→idle）。
-    // headRot/headDy/bodySy 等形变参数全部停用，仅保留整体呼吸与轻微弹跳（整图仿射，无接缝）。
+    // 用户要求：脸保持画好的原样，不做转头、不做鼠标绑定视线——脸一个像素都不动。
+    // 动画只保留「画好的整张立绘切换」（伸懒腰/打哈欠/摸胡子/看书/施法/开心），
+    // 加上整体呼吸与打字手部动作。这些都不触碰脸部结构，绝不变形/跳脸。
     var ACTS = {
       stretch: { dur: 2200, pose: "stretch" },
       yawn: { dur: 2000, pose: "yawn" },
       beard: { dur: 2100, pose: "beard" },
       book: { dur: 1900, pose: "book" },
       divine: { dur: 2300, pose: "divine" },
-      happy: { dur: 1500, pose: "happy", bounce: 2.6 },
-      lookL: { dur: 1500, pose: "idle" },
-      lookR: { dur: 1500, pose: "idle" }
+      happy: { dur: 1500, pose: "happy", bounce: 2.6 }
     };
-    // 转头帧选择：由「动作自身进度」驱动，在 0→10°→20°→10°→0 之间切画好的帧。
-    function turnFrameFor(u, dir) {
-      // u 为动作包络 0..1；升到 20°帧再回落，形成完整画出来的过渡。
-      var amt = 20 * u;
-      if (amt >= 13) return dir < 0 ? "turnL_20" : "turnR_20";
-      if (amt >= 4) return dir < 0 ? "turnL_10" : "turnR_10";
-      return "idle";
-    }
     var activeLayout = "65";
     var sleepMinutes = +options.sleepMinutes;
     var SLEEP_AFTER = sleepMinutes > 0 ? clamp(sleepMinutes, 1, 120) * 60000 : 5 * 60000;
@@ -347,19 +336,11 @@
       // 主姿态直接切换（不叠化）：idle/book/sleep 之间即时换立绘，
       // 连贯性由下方逐帧缓动的姿态变换保证。
       S.pose = S.sleeping ? "sleep" : (now - lastKeyAt < 3000 ? "book" : "idle");
-      // idle 时自主缓慢视线游移（约 7.3s 一个来回），让角色"活"起来；不与鼠标/打字视线争抢
-      var canIdleGaze = !S.act && !S.sleeping && now - lastKeyAt > 2500 && now - lastMouseAt > 2500;
-      var gazeTarget = canIdleGaze ? Math.sin(PI2 * t / 7.3) * 0.18 : 0;
-      S.idleGaze += (gazeTarget - S.idleGaze) * smoothK(dt, 700);
-      var gx = clamp(S.pointer.x + S.wigX + S.idleGaze, -1, 1);
-      var gy = clamp(S.pointer.y + S.wigY, -1, 1);
-      S.headX += (gx - S.headX) * smoothK(dt, 95);
-      S.headY += (gy - S.headY) * smoothK(dt, 95);
-      S.eyeX += (gx - S.eyeX) * smoothK(dt, 30);
-      S.wigX *= Math.exp(-dt / 420); S.wigY *= Math.exp(-dt / 420);
+      // 用户要求：脸不绑定鼠标，也不做自主视线游移——脸保持画好的原样。
+      // 不再更新 headX/headY/eyeX/idleGaze/wigX/wigY，drawGaze/drawLids 也不再调用。
       updateBlink(dt);
       if (!S.act && now > S.nextIdle && !S.sleeping && idleActions) {
-        var pool = ["stretch", "yawn", "beard", "book", "divine", "happy", "lookL", "lookR"];
+        var pool = ["stretch", "yawn", "beard", "book", "divine", "happy"];
         triggerAct(pool[Math.floor(rnd() * pool.length)], now);
         S.nextIdle = now + 4800 + rnd() * 3800;
       }
@@ -803,27 +784,20 @@
       g.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offX, dpr * offY);
       g.lineJoin = "round"; g.lineCap = "round";
       // 遮挡顺序：人物 → 桌面道具（压住下摆）→ 手（越过桌沿落在键上）
-      // 每个动作 = 一张张画好的立绘，转头 = 切到画好的角度帧。
-      // 全程不改一张图的像素形状，只整图仿射（呼吸/弹跳），绝无接缝毛刺。
+      // 用户要求：脸一个像素都不动。只切画好的整张立绘，不叠视线高光、不画眼睑、
+      // 不转头。整图只有极轻呼吸/弹跳。鼠标只驱动键盘打字，不碰脸。
       var base = S.pose;                       // idle / book / sleep
       var pose = base;
       if (dbgPose) pose = dbgPose;              // 调试：钉住某一画好的帧（仅 debug 接口设置）
       if (r.act && r.env > 0.10) {
         var an = r.act.name;
-        if (an === "lookL" || an === "lookR") {
-          pose = turnFrameFor(r.env, an === "lookL" ? -1 : 1);
-        } else if (ACTS[an] && ACTS[an].pose && IMG[ACTS[an].pose]) {
+        if (ACTS[an] && ACTS[an].pose && IMG[ACTS[an].pose]) {
           pose = ACTS[an].pose;
         }
       }
       if (!IMG[pose]) pose = "idle";
       drawFigure(pose, 1, r.tr);
-      // 视线高光/眼睑只在正面立绘上叠加；转头帧由画师画好眼睛，不再覆盖偏移，避免错位。
-      var isTurn = pose.indexOf("turn") === 0;
-      if (!isTurn) {
-        drawGaze(pose, r.lid, r.tr);
-        drawLids(pose, r.lid, r.tr);
-      }
+      // 不再调用 drawGaze / drawLids：脸完全保持画好的样子，绝不随鼠标变形。
       drawDeskShade();
       if (showKeyboard) drawKeyboard(now);
       if (showMouse) drawMouse(now);
@@ -952,11 +926,7 @@
       },
       mouseWheel: function (delta) {
         var t = nowMs(); wake(t); lastMouseAt = t; lastActivity = t;
-        if (delta) {
-          wheelAt = t; wheelDir = delta > 0 ? 1 : -1;
-          S.wigY = clamp(S.wigY - wheelDir * 0.04, -0.15, 0.15);
-          if (rnd() < 0.42) triggerAct(wheelDir > 0 ? "lookR" : "lookL", t);
-        }
+        // 滚轮不再触发转头动作（用户明确不要鼠标绑定动画）。
       },
       clear: function () {
         var t = nowMs(); wake(t);
