@@ -209,7 +209,7 @@
     var FIG_Y = 613 - 768 * FIG_SCALE;
     var REST = { L: { x: 0, y: 0 }, R: { x: 0, y: 0 } };
     var S = {
-      pointer: { x: 0.24, y: -0.04 }, wigX: 0, wigY: 0,
+      pointer: { x: 0.24, y: -0.04 }, wigX: 0, wigY: 0, wheelBump: 0,
       headX: 0, headY: 0, eyeX: 0,
       blink: { mode: "wait", t: 0, delay: 5200, lid: 0, dbl: false },
       sleeping: false, act: null, nextIdle: 4600, idleGaze: 0,
@@ -223,9 +223,9 @@
         R: { cur: { x: 0, y: 0 }, task: null, down: 0, lift: 0, label: "—" }
       }
     };
-    // 用户要求：脸保持画好的原样，不做转头、不做鼠标绑定视线——脸一个像素都不动。
-    // 动画只保留「画好的整张立绘切换」（伸懒腰/打哈欠/摸胡子/看书/施法/开心），
-    // 加上整体呼吸与打字手部动作。这些都不触碰脸部结构，绝不变形/跳脸。
+    // 脸保持画好的原样：不做转头、不做鼠标驱动的整头位移/旋转——脸型轮廓一个像素不动。
+    // 但保留「跟鼠标的交互」：只让眼睛里的小高光点跟随鼠标（drawGaze），这是眼神不是形变。
+    // 动画仍只切换画好的整张立绘（伸懒腰/打哈欠/摸胡子/看书/施法/开心）+整体呼吸+打字手部。
     var ACTS = {
       stretch: { dur: 2200, pose: "stretch" },
       yawn: { dur: 2000, pose: "yawn" },
@@ -336,8 +336,14 @@
       // 主姿态直接切换（不叠化）：idle/book/sleep 之间即时换立绘，
       // 连贯性由下方逐帧缓动的姿态变换保证。
       S.pose = S.sleeping ? "sleep" : (now - lastKeyAt < 3000 ? "book" : "idle");
-      // 用户要求：脸不绑定鼠标，也不做自主视线游移——脸保持画好的原样。
-      // 不再更新 headX/headY/eyeX/idleGaze/wigX/wigY，drawGaze/drawLids 也不再调用。
+      // 跟鼠标交互：只更新「眼神」坐标（眼睛里的小高光点位置），不碰脸型/轮廓/整头位移。
+      // 鼠标移动 → 高光在眼眶内小幅移动，看起来像在看鼠标；睡觉/打字时不抢焦点。
+      var canGaze = !S.sleeping && now - lastKeyAt > 1200;
+      var gx = canGaze ? clamp(S.pointer.x + S.wigX, -1, 1) : 0;
+      var gy = canGaze ? clamp(S.pointer.y + S.wigY, -1, 1) : 0;
+      S.eyeX += (gx - S.eyeX) * smoothK(dt, 110);
+      S.headY += (gy - S.headY) * smoothK(dt, 130);
+      S.wigX *= Math.exp(-dt / 420); S.wigY *= Math.exp(-dt / 420);
       updateBlink(dt);
       if (!S.act && now > S.nextIdle && !S.sleeping && idleActions) {
         var pool = ["stretch", "yawn", "beard", "book", "divine", "happy"];
@@ -363,7 +369,11 @@
       // 头部不再做任何形变：呼吸/摇摆只作用于「整张立绘」的仿射变换。
       // 转头由 frame() 切换到画好的角度帧完成，与这里的变换无关。
       var tBodySy = (S.sleeping ? 0.016 : 0.024) * breath;
-      var tBounce = a && a.bounce ? a.bounce * Math.abs(Math.sin(PI2 * t / 0.5)) * env : 0;
+      // 滚轮互动：整图轻微上跳（仿射位移，不碰脸、不转头、不切帧）。
+      S.wheelBump *= Math.exp(-dt / 220);
+      if (S.wheelBump < 0.01) S.wheelBump = 0;
+      var tBounce = (a && a.bounce ? a.bounce * Math.abs(Math.sin(PI2 * t / 0.5)) * env : 0)
+        + S.wheelBump * 5;
       var sm = S.smooth;
       var kSy = smoothK(dt, 160), kB = smoothK(dt, 90);
       sm.bodySy += (tBodySy - sm.bodySy) * kSy;
@@ -797,7 +807,9 @@
       }
       if (!IMG[pose]) pose = "idle";
       drawFigure(pose, 1, r.tr);
-      // 不再调用 drawGaze / drawLids：脸完全保持画好的样子，绝不随鼠标变形。
+      // 只叠加跟随鼠标的眼神高光：画在眼眶内的小点，不改脸型/轮廓/五官结构。
+      // 不调用 drawLids（用户要求恒睁眼）。sleep 姿态不叠高光。
+      if (pose !== "sleep") drawGaze(pose, 0, r.tr);
       drawDeskShade();
       if (showKeyboard) drawKeyboard(now);
       if (showMouse) drawMouse(now);
@@ -926,7 +938,8 @@
       },
       mouseWheel: function (delta) {
         var t = nowMs(); wake(t); lastMouseAt = t; lastActivity = t;
-        // 滚轮不再触发转头动作（用户明确不要鼠标绑定动画）。
+        // 滚轮互动：整图轻微上跳回应，不转头、不变形、不切帧。
+        if (delta) S.wheelBump = clamp(S.wheelBump + 0.5, 0, 1);
       },
       clear: function () {
         var t = nowMs(); wake(t);
