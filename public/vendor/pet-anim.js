@@ -72,13 +72,14 @@
     }
 
     /* ================= 立绘资源 ================= */
-    var POSES = ["idle", "typing", "sleep", "happy", "beard", "book", "divine", "stretch", "yawn"];
+    var POSES = ["idle", "typing", "sleep", "happy", "beard", "book", "divine", "stretch", "yawn", "like"];
     var IMG = {}, loaded = 0;
     var EYES = {
       idle: [[191, 230], [319, 229]], beard: [[191, 230], [319, 229]],
       book: [[191, 230], [319, 229]], divine: [[191, 230], [319, 229]],
       stretch: [[191, 234], [319, 233]], yawn: [[191, 230], [319, 229]],
       happy: [[191, 230], [319, 229]], typing: [[191, 230], [319, 229]],
+      like: [[191, 230], [319, 229]],
       sleep: null
     };
     POSES.forEach(function (name) {
@@ -239,7 +240,8 @@
       beard: { dur: 2100, pose: "beard" },
       book: { dur: 1900, pose: "book" },
       divine: { dur: 2300, pose: "divine" },
-      happy: { dur: 1500, pose: "happy", bounce: 2.6 }
+      happy: { dur: 1500, pose: "happy", bounce: 2.6 },
+      like: { dur: 2000, pose: "like", bounce: 1.4 }
     };
     var activeLayout = "65";
     var sleepMinutes = +options.sleepMinutes;
@@ -387,7 +389,7 @@
       S.wigX *= Math.exp(-dt / 420); S.wigY *= Math.exp(-dt / 420);
       updateBlink(dt);
       if (!S.act && now > S.nextIdle && !S.sleeping && idleActions) {
-        var pool = ["stretch", "yawn", "beard", "book", "divine", "happy"];
+        var pool = ["stretch", "yawn", "beard", "book", "divine", "happy", "like"];
         triggerAct(pool[Math.floor(rnd() * pool.length)], now);
         // 静止切换放慢到约 10 秒一次、节奏稳定：不再几秒一换显得手忙脚乱。
         S.nextIdle = now + 9600 + rnd() * 900;

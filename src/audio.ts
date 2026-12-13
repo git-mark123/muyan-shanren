@@ -11,6 +11,7 @@ class PetAudio {
   private mode: PetSoundMode = "off";
   private chimeTimer = 0;
   private breath: { source: AudioBufferSourceNode; gain: GainNode; lfo: OscillatorNode } | null = null;
+  private reverbInput: GainNode | null = null;
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -39,6 +40,7 @@ class PetAudio {
     this.setMode("off");
     if (this.ctx) void this.ctx.close().catch(() => undefined);
     this.ctx = null;
+    this.reverbInput = null;
   }
 
   private context(): AudioContext | null {
@@ -57,30 +59,94 @@ class PetAudio {
     return this.ctx;
   }
 
-  /** 一声磬：基音加两个不谐和的泛音，指数衰减。 */
+  /**
+   * 空灵仙音：一记清磬（宫音）+ 高八度灵音 + 一缕上行滑音，全部送入山谷混响。
+   * 仙气来自三点：慢起音（不用“啪”的方波起头）、长尾余韵、以及混响带来的空间感。
+   */
   private chime(): void {
     const ctx = this.context();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const base = 784; // G5
-    const partials: [number, number, number][] = [
-      [1, 0.16, 1.9],
-      [2.76, 0.05, 1.1],
-      [5.4, 0.02, 0.6],
+    const bus = this.ensureReverb(ctx);
+
+    // 一声磬：基音 + 两个偏高、略微失谐的泛音，制造水晶/玉石般的清透感。
+    const base = 659.25; // E5，宫音，比原来的 G5 更柔更空
+    const partials: [number, number, number, number][] = [
+      [1, 0.13, 2.8, 0],       // 基音，慢起
+      [2.01, 0.045, 2.1, 0.02], // 八度微失谐，微微“飘”
+      [3.02, 0.022, 1.6, 0.04], // 十二度泛音，玉磬的清脆
     ];
-    for (const [ratio, peak, decay] of partials) {
+    for (const [ratio, peak, decay, detuneDelay] of partials) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
       osc.frequency.value = base * ratio;
-      gain.gain.setValueAtTime(0, now);
-      gain.gain.linearRampToValueAtTime(peak, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+      const t0 = now + detuneDelay;
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.05);   // 慢起，不刺耳
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
       osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + decay + 0.05);
+      gain.connect(bus);
+      osc.start(t0);
+      osc.stop(t0 + decay + 0.05);
     }
+
+    // 高八度灵音：稍晚半拍、很轻，像磬声在谷中荡开的回响之上再浮起一点。
+    const bell = ctx.createOscillator();
+    const bellGain = ctx.createGain();
+    bell.type = "sine";
+    bell.frequency.value = base * 4; // 八度之上两个八度，清亮但不吵
+    bellGain.gain.setValueAtTime(0, now + 0.18);
+    bellGain.gain.linearRampToValueAtTime(0.03, now + 0.24);
+    bellGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24 + 1.9);
+    bell.connect(bellGain);
+    bellGain.connect(bus);
+    bell.start(now + 0.18);
+    bell.stop(now + 0.18 + 2.0);
+
+    // 一缕“仙气”：从基音滑到高五度的柔和正弦，极轻，像衣袖带起的风。
+    const glide = ctx.createOscillator();
+    const glideGain = ctx.createGain();
+    glide.type = "sine";
+    glide.frequency.setValueAtTime(base, now + 0.05);
+    glide.frequency.exponentialRampToValueAtTime(base * 1.5, now + 0.7); // 宫→徵
+    glideGain.gain.setValueAtTime(0, now + 0.05);
+    glideGain.gain.linearRampToValueAtTime(0.018, now + 0.16);
+    glideGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+    glide.connect(glideGain);
+    glideGain.connect(bus);
+    glide.start(now + 0.05);
+    glide.stop(now + 0.95);
+  }
+
+  /** 程序生成的山谷混响（指数衰减噪声脉冲），返回各音源应接入的输入节点。 */
+  private ensureReverb(ctx: AudioContext): AudioNode {
+    if (this.reverbInput) return this.reverbInput;
+    const conv = ctx.createConvolver();
+    const seconds = 2.6;
+    const length = Math.floor(ctx.sampleRate * seconds);
+    const ir = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let c = 0; c < 2; c += 1) {
+      const data = ir.getChannelData(c);
+      for (let i = 0; i < length; i += 1) {
+        const env = Math.pow(1 - i / length, 3.2); // 快速起、缓慢落的尾音
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    conv.buffer = ir;
+    // 干声 + 湿声混合：混响只占一部分，保留磬音的清晰度。
+    const wet = ctx.createGain();
+    wet.gain.value = 0.5;
+    const dry = ctx.createGain();
+    dry.gain.value = 0.85;
+    const input = ctx.createGain();
+    input.connect(dry);
+    dry.connect(ctx.destination);
+    input.connect(conv);
+    conv.connect(wet);
+    wet.connect(ctx.destination);
+    this.reverbInput = input;
+    return input;
   }
 
   private startBreath(): void {
