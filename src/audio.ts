@@ -1,6 +1,6 @@
 /**
  * 仙人的声音，全部用 WebAudio 现场合成，不带任何音频文件：
- * - 摸头时敲一声磬（清亮的钟磬音），按住期间隔几秒再敲一声；
+ * - 摸头时响一串星铃（五声音阶上行，像星星被一颗颗点亮），按住期间隔几秒再响一串；
  * - 入定时是很轻的呼吸声（低通噪声 + 慢速起伏）。
  */
 export type PetSoundMode = "off" | "pet" | "sleep";
@@ -60,8 +60,9 @@ class PetAudio {
   }
 
   /**
-   * 空灵仙音：一记清磬（宫音）+ 高八度灵音 + 一缕上行滑音，全部送入山谷混响。
-   * 仙气来自三点：慢起音（不用“啪”的方波起头）、长尾余韵、以及混响带来的空间感。
+   * 星辰之音「星铃」：五声音阶上行的一串铃音，像星星被一颗颗点亮。
+   * 与试听版 star-sounds/starchime.wav 同结构：7 音依次起、每音 4 组泛音、
+   * 慢起长衰，全部送入山谷混响。响度按单音峰值 0.06 控制，避免多音叠加爆音。
    */
   private chime(): void {
     const ctx = this.context();
@@ -69,61 +70,40 @@ class PetAudio {
     const now = ctx.currentTime;
     const bus = this.ensureReverb(ctx);
 
-    // 一声磬：基音 + 两个偏高、略微失谐的泛音，制造水晶/玉石般的清透感。
-    const base = 659.25; // E5，宫音，比原来的 G5 更柔更空
-    const partials: [number, number, number, number][] = [
-      [1, 0.13, 2.8, 0],       // 基音，慢起
-      [2.01, 0.045, 2.1, 0.02], // 八度微失谐，微微“飘”
-      [3.02, 0.022, 1.6, 0.04], // 十二度泛音，玉磬的清脆
+    // 宫商角徵羽 + 高八度宫商：C6 D6 E6 G6 A6 C7 D7，一串上行的星光。
+    const notes = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0, 2093.0, 2349.32];
+    // 泛音结构：基音 + 八度 + 十二度 + 高泛音，比例对应试听版 (1, 2.0, 3.01, 4.97)。
+    const partials: [number, number][] = [
+      [1, 1],       // 基音
+      [2.0, 0.32],  // 八度
+      [3.01, 0.13], // 十二度，微失谐让铃声更“闪”
+      [4.97, 0.05], // 高泛音，水晶般清脆
     ];
-    for (const [ratio, peak, decay, detuneDelay] of partials) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.value = base * ratio;
-      const t0 = now + detuneDelay;
-      gain.gain.setValueAtTime(0, t0);
-      gain.gain.linearRampToValueAtTime(peak, t0 + 0.05);   // 慢起，不刺耳
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
-      osc.connect(gain);
-      gain.connect(bus);
-      osc.start(t0);
-      osc.stop(t0 + decay + 0.05);
-    }
-
-    // 高八度灵音：稍晚半拍、很轻，像磬声在谷中荡开的回响之上再浮起一点。
-    const bell = ctx.createOscillator();
-    const bellGain = ctx.createGain();
-    bell.type = "sine";
-    bell.frequency.value = base * 4; // 八度之上两个八度，清亮但不吵
-    bellGain.gain.setValueAtTime(0, now + 0.18);
-    bellGain.gain.linearRampToValueAtTime(0.03, now + 0.24);
-    bellGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24 + 1.9);
-    bell.connect(bellGain);
-    bellGain.connect(bus);
-    bell.start(now + 0.18);
-    bell.stop(now + 0.18 + 2.0);
-
-    // 一缕“仙气”：从基音滑到高五度的柔和正弦，极轻，像衣袖带起的风。
-    const glide = ctx.createOscillator();
-    const glideGain = ctx.createGain();
-    glide.type = "sine";
-    glide.frequency.setValueAtTime(base, now + 0.05);
-    glide.frequency.exponentialRampToValueAtTime(base * 1.5, now + 0.7); // 宫→徵
-    glideGain.gain.setValueAtTime(0, now + 0.05);
-    glideGain.gain.linearRampToValueAtTime(0.018, now + 0.16);
-    glideGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
-    glide.connect(glideGain);
-    glideGain.connect(bus);
-    glide.start(now + 0.05);
-    glide.stop(now + 0.95);
+    const basePeak = 0.06;
+    notes.forEach((base, k) => {
+      const t0 = now + 0.04 + k * 0.12; // 每颗星间隔 0.12 秒依次点亮
+      const decay = 1.0 + k * 0.08;     // 越往上尾音略长，像星光荡开
+      for (const [ratio, amp] of partials) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = base * ratio;
+        gain.gain.setValueAtTime(0, t0);
+        gain.gain.linearRampToValueAtTime(basePeak * amp, t0 + 0.006); // 慢起，无“啪”声
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
+        osc.connect(gain);
+        gain.connect(bus);
+        osc.start(t0);
+        osc.stop(t0 + decay + 0.05);
+      }
+    });
   }
 
   /** 程序生成的山谷混响（指数衰减噪声脉冲），返回各音源应接入的输入节点。 */
   private ensureReverb(ctx: AudioContext): AudioNode {
     if (this.reverbInput) return this.reverbInput;
     const conv = ctx.createConvolver();
-    const seconds = 2.6;
+    const seconds = 3.6; // 星铃需要更长的谷间余韵
     const length = Math.floor(ctx.sampleRate * seconds);
     const ir = ctx.createBuffer(2, length, ctx.sampleRate);
     for (let c = 0; c < 2; c += 1) {
